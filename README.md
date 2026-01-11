@@ -36,8 +36,12 @@ python main.py
 # Build
 docker build -t angel-eye-scout:v1 ./backend
 
-# Run
-docker run -d -p 5959:5959 angel-eye-scout:v1
+# Run (Windows)
+./start_angel_eye.ps1
+
+# Run (Linux/Mac)
+chmod +x start_angel_eye.sh
+./start_angel_eye.sh
 ```
 
 ### 2. Frontend (The Eyes)
