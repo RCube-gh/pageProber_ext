@@ -23,6 +23,8 @@ ALLOWED_ORIGINS = ["*"]
 WS_TOKEN = os.getenv("ANGEL_EYE_TOKEN", "angel-eye-secret-key-v1")
 MAX_REQUESTS_PER_SCAN = 300
 SCAN_TIMEOUT_SEC = 60
+BLOCKLIST_URL = "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts"
+BLOCKLIST_CACHE_FILE = "tracker_hosts.txt"
 
 # Score Caps
 CAP_TRACKER_SCORE = 40
@@ -43,6 +45,74 @@ app.add_middleware(
 
 class SecurityException(Exception):
     pass
+
+class TrackerBlocklist:
+    _domains: Set[str] = set()
+    _loaded = False
+
+    @classmethod
+    async def initialize(cls):
+        """Downloads and parses the blocklist if cache is old or missing."""
+        print("🛡️  Initializing Tracker Blocklist System...")
+        
+        needs_update = True
+        if os.path.exists(BLOCKLIST_CACHE_FILE):
+            age = time.time() - os.path.getmtime(BLOCKLIST_CACHE_FILE)
+            if age < 86400: # 24 hours
+                needs_update = False
+                print("✅ Cache is fresh. Using local blocklist.")
+
+        if needs_update:
+            print(f"🌍 Downloading fresh blocklist from: {BLOCKLIST_URL}")
+            try:
+                loop = asyncio.get_event_loop()
+                content = await loop.run_in_executor(None, cls._download)
+                with open(BLOCKLIST_CACHE_FILE, "wb") as f:
+                    f.write(content)
+                print("✅ Download complete and cached.")
+            except Exception as e:
+                print(f"⚠️ Blocklist download failed: {e}. Trying to use cache if available.")
+
+        cls._load_from_cache()
+
+    @staticmethod
+    def _download():
+        import urllib.request
+        # User-Agent is often required to avoid 403
+        req = urllib.request.Request(BLOCKLIST_URL, headers={'User-Agent': 'Mozilla/5.0'})
+        with urllib.request.urlopen(req, timeout=15) as response:
+            return response.read()
+
+    @classmethod
+    def _load_from_cache(cls):
+        if not os.path.exists(BLOCKLIST_CACHE_FILE):
+            print("⚠️ No blocklist cache found. Detection will rely on heuristics only.")
+            return
+
+        count = 0
+        try:
+            with open(BLOCKLIST_CACHE_FILE, "r", encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if not line or line.startswith("#"): continue
+                    
+                    parts = line.split()
+                    if len(parts) >= 2:
+                        domain = parts[1]
+                        cls._domains.add(domain)
+                        count += 1
+            cls._loaded = True
+            print(f"📖 Loaded {count:,} malicious domains into memory.")
+        except Exception as e:
+            print(f"❌ Failed to parse blocklist: {e}")
+
+    @classmethod
+    def is_blocked(cls, domain: str) -> bool:
+        return domain in cls._domains
+
+@app.on_event("startup")
+async def startup_event():
+    await TrackerBlocklist.initialize()
 
 class DetectionUtils:
     @staticmethod
@@ -274,8 +344,6 @@ class AngelDrone:
                 dns_error = SecurityValidator.validate_hostname(domain)
                 if dns_error:
                     self.dns_failures += 1
-                    # Don't log every failure to console to avoid spam, just count it or log WARN once
-                    # await self.log(f"⚠️ DNS Fail: {domain}", "WARN") 
             except SecurityException as e:
                 await self.log(f"🔥 SECURITY KILL: {str(e)}", "CRITICAL")
                 self.is_running = False; self.browser.stop()
@@ -285,8 +353,18 @@ class AngelDrone:
         log_level = "INFO"
         msg = f"{method} [{res_type}] {url[:50]}..."
         
-        if any(k in url for k in self.tracker_keywords):
-            log_level = "WARN"; msg = f"🚫 TRACK: {domain}"; self.trackers_found.add(domain)
+        # 1. Blocklist Check (New!)
+        is_known_tracker = False
+        if domain and TrackerBlocklist.is_blocked(domain):
+            is_known_tracker = True
+            log_level = "WARN"
+            msg = f"🛑 BLOCKED HOST: {domain}"
+            self.trackers_found.add(domain)
+
+        # 2. Heuristic Check (Existing)
+        if not is_known_tracker:
+            if any(k in url for k in self.tracker_keywords):
+                log_level = "WARN"; msg = f"🚫 TRACK: {domain}"; self.trackers_found.add(domain)
         
         if res_type == "Script":
             if url.startswith("blob:") or url.startswith("data:"):
