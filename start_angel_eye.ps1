@@ -18,8 +18,9 @@ docker run -d --name angel-eye `
   angel-eye-scout:v1
 
 if ($?) {
-    Write-Host "✅ Fortress Active. Scout is listening on port 8000." -ForegroundColor Green
-    Write-Host "logs: docker logs -f angel-eye" -ForegroundColor Gray
+    Write-Host "✅ Fortress Active. Scout is listening on port 5959." -ForegroundColor Green
+    Write-Host "📜 Tailing logs... (Press Ctrl+C to detach)" -ForegroundColor Gray
+    docker logs -f angel-eye
 } else {
     Write-Host "❌ Deployment Failed." -ForegroundColor Red
 }
