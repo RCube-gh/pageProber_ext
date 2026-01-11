@@ -1,0 +1,16 @@
+# User Agent Data
+.agent/
+
+# Python / Backend
+backend/venv/
+backend/__pycache__/
+*.pyc
+.env
+
+# Logs
+*.log
+
+# OS / Editor
+.DS_Store
+.vscode/
+Thumbs.db
